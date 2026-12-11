@@ -5,7 +5,7 @@ import express from 'express';
 import cors from 'cors';
 import Anthropic from '@anthropic-ai/sdk';
 import { createClient } from '@supabase/supabase-js';
-import { SYSTEM_PROMPT, EMIT_BUILD_TOOL } from './prompt';
+import { SYSTEM_PROMPT, EMIT_BUILD_TOOL } from './prompt.js';
 import type { BuildSchema } from '../src/types';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
