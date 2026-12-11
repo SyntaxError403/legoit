@@ -158,9 +158,9 @@ export function assemble(input: BuildSchema): AssembledBuild {
   for (let i = 0; i < schema.structures.length; i++) {
     const s = schema.structures[i];
     if (s.type === 'custom' || s.type === 'wall') continue;
-    for (const f of [1.25, 1.15]) {
+    for (const f of Math.max(s.w, s.d) < 8 ? [2, 1.6, 1.25, 1.15] : [1.25, 1.15]) {
       const w = Math.round(s.w * f), d = Math.round(s.d * f);
-      if (w === s.w && d === s.d) break;
+      if (w === s.w && d === s.d) continue;
       const cand: Structure = { ...s, w, d, x: s.x - Math.floor((w - s.w) / 2), z: s.z - Math.floor((d - s.d) / 2) };
       if (cand.x < bx0 || cand.z < bz0 || cand.x + w > bx1 || cand.z + d > bz1) continue;
       const ok = schema.structures.every((o, j) => j === i || !hit(rectOf(cand), rectOf(o)) || hit(rectOf(orig[i]), rectOf(orig[j])));
@@ -245,7 +245,7 @@ function decorations(schema: BuildSchema, top: (x: number, z: number) => number)
     out.push({ x, y: 10, z, w: 1, d: 1, h: 1, color: PALETTE.darkGray, kind: 'tile', structure: 'Details' });
   }
   const area = schema.baseplates.reduce((a, b) => a + b.w * b.d, 0);
-  const n = Math.min(120, Math.round(area / 40));
+  const n = Math.min(200, Math.round(area / 22));
   const rockCols = sky === 'mars' ? [PALETTE.darkOrange, PALETTE.reddishBrown, PALETTE.darkTan]
     : sky === 'snow' ? [PALETTE.white, PALETTE.lightGray] : [PALETTE.darkGray, PALETTE.lightGray];
   const plantCols = [PALETTE.green, PALETTE.lime];

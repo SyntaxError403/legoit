@@ -32,6 +32,7 @@ class Builder {
   out: Array<{ x: number; y: number; z: number; w: number; d: number; h: number; color: string; kind: BrickKind; rot?: Rot }> = [];
   occ = new Set<string>();
   maxArea = 4;
+  maxLen = 2;
 
   free(x: number, y: number, z: number, w: number, d: number, h: number): boolean {
     for (let i = 0; i < w; i++)
@@ -92,7 +93,7 @@ class Builder {
         }
         run++;
       }
-      let len = Math.min(run, first && offset % 2 === 1 ? 2 : 4);
+      let len = Math.min(run, this.maxLen, first && offset % 2 === 1 ? 1 : 4);
       if (run - len === 1 && len > 1) len--; // avoid trailing 1x1 when possible
       const [sx, sz] = cells[i];
       const [ex, ez] = cells[i + len - 1];
@@ -347,7 +348,7 @@ function spaceship(c: Ctx) {
   for (const [x, z] of legs) b.place(x - 0, 0, z, 1, 1, 1, PALETTE.darkGray, 'plate');
   for (const [x, z] of legs) b.place(x, 1, z, 1, 1, B, PALETTE.lightGray, 'round');
   for (const [x, z] of legs) b.place(x, 4, z, 1, 1, 2, PALETTE.darkGray, 'round');
-  const hullLayers = Math.max(2, Math.min(3, H - 1));
+  const hullLayers = Math.max(3, Math.min(4, H));
   const halfAt = (z: number, inset: number) => {
     const t = z / D;
     const base = hullW / 2 - inset;
@@ -538,7 +539,7 @@ function landingPad(c: Ctx) {
   // remaining surface tiles
   const rest = new Set<string>();
   for (let x = 0; x < W; x++) for (let z = 0; z < D; z++) rest.add(`${x},${z}`);
-  b.fillCells(rest, 1, 1, (x, z) => ((x === 0 || z === 0 || x === W - 1 || z === D - 1) ? ((x + z) % 2 ? PALETTE.black : PALETTE.yellow) : p), 'tile', 1);
+  b.fillCells(rest, 1, 1, (x, z) => ((x === 0 || z === 0 || x === W - 1 || z === D - 1) ? ((x + z) % 2 ? s2 : PALETTE.yellow) : p), 'tile', 1);
   // edge lights
   for (let x = 0; x < W; x += 2) {
     b.place(x, 2, 0, 1, 1, 1, PALETTE.transOrange, 'round');
@@ -612,7 +613,7 @@ function bridge(c: Ctx) {
 
 function crystal(c: Ctx) {
   const { b, W, D, H, p, s2, acc, rng } = c;
-  const n = Math.max(5, Math.min(12, Math.round((W * D) / 6)));
+  const n = Math.max(8, Math.min(20, Math.round((W * D) / 4)));
   const cols = [p, s2, acc];
   // base rocks
   b.fillCells(disc(W / 2, D / 2, Math.min(W, D) / 2 - 0.5), 0, 1, PALETTE.darkGray, 'plate', 0);
@@ -674,7 +675,7 @@ export function generateStructure(s: Structure, baseY: number): Omit<Brick, 'id'
   };
   // generate in the un-rotated local frame (for 90/270 the local frame has swapped w/d)
   if (rot === 90 || rot === 270) { ctx.W = D; ctx.D = W; }
-  ctx.b.maxArea = ({ dome: 2, rocket: 2, tree: 2, landing_pad: 2, spaceship: 2, crystal: 1, pyramid: 4, rover: 2, antenna: 2 } as Partial<Record<Structure['type'], number>>)[s.type] ?? 4;
+  ctx.b.maxArea = ({ dome: 1, rocket: 1, tree: 1, landing_pad: 1, spaceship: 1, crystal: 1, pyramid: 2, rover: 1, antenna: 1, tower: 2, box_building: 2, bridge: 2 } as Partial<Record<Structure['type'], number>>)[s.type] ?? 4;
   (GENS[s.type] ?? GENS.box_building)(ctx);
   // world footprint after rotation is W x D (s.w x s.d); local frame is ctx.W x ctx.D
   const out: Omit<Brick, 'id' | 'step'>[] = [];
