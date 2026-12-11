@@ -158,121 +158,349 @@ function greeble(c: Ctx, cells: Set<string>, y: number, density = 0.35) {
   }
 }
 
-function boxBuilding(c: Ctx) {
-  const { b, W, D, H, p, s2, acc, win } = c;
-  const doorX = Math.floor(W / 2) - 1;
-  for (let L = 0; L < H; L++) {
-    const y = L * B;
-    // door (2 wide, 2 bricks tall)
-    if (L === 0 && W >= 4) b.place(doorX, 0, 0, 2, 1, 6, acc, 'brick');
-    if (L === 2 && W >= 4) b.place(doorX - 1, 6, 0, 4, 1, 1, s2, 'plate'), b.place(doorX - 1, 7, 0, 4, 1, 2, p, 'brick');
-    const windowRow = L >= 1 && L < H - 1 && L % 3 !== 0;
-    if (windowRow) {
-      const isWin = (i: number, len: number) => i > 0 && i < len - 1 && (i % 4 === 1 || i % 4 === 2) && len >= 4;
-      for (let x = 0; x < W; x++) {
-        if (isWin(x, W) && !(L <= 2 && x >= doorX - 1 && x <= doorX + 2)) b.place(x, y, 0, 1, 1, B, win, 'glass');
-        if (isWin(x, W)) b.place(x, y, D - 1, 1, 1, B, win, 'glass');
+// ---------- facade helper: walk a rectangular ring, decide per cell, merge runs ----------
+interface FCell { col: string; kind: BrickKind; sill?: string; cap?: string }
+type FacadeFn = (x: number, z: number, i: number, len: number) => FCell | null;
+function facade(b: Builder, x0: number, z0: number, x1: number, z1: number, y: number, fn: FacadeFn, maxRun = 2) {
+  if (x1 - x0 < 1 || z1 - z0 < 1) return;
+  const sides: Array<{ cells: Array<[number, number, number, number]>; axis: 'x' | 'z' }> = [];
+  const front: Array<[number, number, number, number]> = [], back: Array<[number, number, number, number]> = [];
+  for (let x = x0; x < x1; x++) { front.push([x, z0, x - x0, x1 - x0]); if (z1 - 1 > z0) back.push([x, z1 - 1, x - x0, x1 - x0]); }
+  const right: Array<[number, number, number, number]> = [], left: Array<[number, number, number, number]> = [];
+  for (let z = z0 + 1; z < z1 - 1; z++) { right.push([x1 - 1, z, z - z0, z1 - z0]); if (x1 - 1 > x0) left.push([x0, z, z - z0, z1 - z0]); }
+  sides.push({ cells: front, axis: 'x' }, { cells: right, axis: 'z' }, { cells: back, axis: 'x' }, { cells: left, axis: 'z' });
+  const keyOf = (f: FCell | null) => (f ? `${f.col}|${f.kind}|${f.sill ?? ''}|${f.cap ?? ''}` : '');
+  for (const { cells, axis } of sides) {
+    let i = 0;
+    while (i < cells.length) {
+      const [cx, cz, ci, cl] = cells[i];
+      const f = fn(cx, cz, ci, cl);
+      if (!f) { i++; continue; }
+      const k = keyOf(f);
+      let run = 1;
+      const lim = f.kind === 'round' || f.kind === 'cone' ? 1 : maxRun;
+      while (run < lim && i + run < cells.length) {
+        const [nx, nz, ni, nl] = cells[i + run];
+        if (keyOf(fn(nx, nz, ni, nl)) !== k) break;
+        run++;
       }
-      for (let z = 0; z < D; z++) {
-        if (isWin(z, D)) { b.place(0, y, z, 1, 1, B, win, 'glass'); b.place(W - 1, y, z, 1, 1, B, win, 'glass'); }
-      }
-    }
-    const color = L > 0 && L % 3 === 0 ? s2 : p;
-    b.ring(0, 0, W, D, y, B, color, 'brick', L);
-    if (W >= 5 && D >= 5) {
-      b.ring(1, 1, W - 1, D - 1, y, B, L % 2 ? PALETTE.lightGray : s2, 'brick', L + 1);
-      // floor plate each storey (every 2 bricks)
-      if (L % 2 === 1 && L < H - 1 && W >= 7 && D >= 7) b.fillCells(rect(2, 2, W - 4, D - 4), y + 2, 1, PALETTE.darkGray, 'plate', L);
+      const [ex, ez] = cells[i + run - 1];
+      const bx = Math.min(cx, ex), bz = Math.min(cz, ez);
+      const w = axis === 'x' ? run : 1, d = axis === 'x' ? 1 : run;
+      if (f.sill) { b.place(bx, y, bz, w, d, 1, f.sill, 'tile'); b.place(bx, y + 1, bz, w, d, B - 1, f.col, f.kind); }
+      else if (f.cap) { b.place(bx, y, bz, w, d, B - 1, f.col, f.kind); b.place(bx, y + B - 1, bz, w, d, 1, f.cap, 'plate'); }
+      else b.place(bx, y, bz, w, d, B, f.col, f.kind);
+      i += run;
     }
   }
-  const top = H * B;
-  // roof plates
-  b.fillCells(rect(0, 0, W, D), top, 1, s2, 'plate', 1);
-  // parapet trim tiles
-  b.ring(0, 0, W, D, top + 1, 1, acc, 'tile', 0);
-  // roof details
-  if (W >= 6 && D >= 6) {
-    b.place(2, top + 1, 2, 2, 2, B, PALETTE.lightGray, 'round');
-    b.place(2, top + 4, 2, 2, 2, 1, PALETTE.darkGray, 'round');
-    b.place(W - 5, top + 1, D - 5, 3, 2, B, PALETTE.darkGray, 'brick');
-    b.place(W - 5, top + 4, D - 5, 3, 2, 1, PALETTE.lightGray, 'tile');
+}
+
+function withArea(b: Builder, a: number, f: () => void) { const o = b.maxArea; b.maxArea = a; f(); b.maxArea = o; }
+
+// small decorative tree (round trunk + leafy rounds), 1x1 footprint, ~3 bricks
+function bush(b: Builder, x: number, y: number, z: number, rng: () => number) {
+  b.place(x, y, z, 1, 1, B, PALETTE.reddishBrown, 'round');
+  b.place(x, y + B, z, 1, 1, B, rng() < 0.5 ? PALETTE.green : PALETTE.lime, 'round');
+  b.place(x, y + 2 * B, z, 1, 1, 2, PALETTE.green, 'cone');
+}
+
+// spire crown: stepped base, transOrange lights, cone, antenna and beacon. (x0,z0,w,d) is the roof rect.
+function crown(c: Ctx, x0: number, z0: number, w: number, d: number, y: number) {
+  const { b, p, s2, acc } = c;
+  let cy = y;
+  if (w >= 4 && d >= 4) {
+    facade(b, x0 + 1, z0 + 1, x0 + w - 1, z0 + d - 1, cy, (_x, _z, i, len) =>
+      i === 0 || i === len - 1 ? { col: PALETTE.transOrange, kind: 'glass' } : { col: s2, kind: 'brick', cap: acc }, 2);
+    withArea(b, 8, () => b.fillCells(rect(x0 + 1, z0 + 1, w - 2, d - 2), cy, 1, acc, 'plate', 0));
+    // fill the interior under the plate cap so it reads solid
+    cy += B;
+    withArea(b, 8, () => b.fillCells(rect(x0 + 1, z0 + 1, w - 2, d - 2), cy, 1, acc, 'plate', 1));
+    cy += 1;
+  }
+  const mx = Math.floor(x0 + w / 2) - 1, mz = Math.floor(z0 + d / 2) - 1;
+  if (w >= 6 && d >= 6) {
+    // second, narrower stage
+    facade(b, mx - 1, mz - 1, mx + 3, mz + 3, cy, (_x, _z, i, len) => (i === 0 || i === len - 1 ? { col: s2, kind: 'brick' } : { col: c.win, kind: 'glass' }), 2);
+    b.place(mx, cy, mz, 2, 2, B, p, 'brick');
+    cy += B;
+    withArea(b, 8, () => b.fillCells(rect(mx - 1, mz - 1, 4, 4), cy, 1, s2, 'plate', 0));
+    cy += 1;
+  }
+  const big = w >= 4 && d >= 4;
+  if (big) {
+    b.place(mx, cy, mz, 2, 2, B, p, 'brick');
+    b.place(mx, cy + B, mz, 2, 2, B * 2, acc, 'cone');
+    cy += B * 3;
+  } else {
+    b.place(mx + 1, cy, mz + 1, 1, 1, B * 2, acc, 'cone');
+    cy += B * 2;
+  }
+  const ax = big ? mx : mx + 1, az = big ? mz : mz + 1;
+  b.place(ax, cy, az, 1, 1, B, PALETTE.lightGray, 'round');
+  b.place(ax, cy + B, az, 1, 1, B, PALETTE.lightGray, 'round');
+  b.place(ax, cy + 2 * B, az, 1, 1, 1, PALETTE.transOrange, 'round');
+}
+
+function boxBuilding(c: Ctx) {
+  const { b, W, D, H, p, s2, acc, win, rng } = c;
+  const tall = H >= 10;
+  const perim = 2 * (W + D);
+  const P = perim * H > 1400 ? 4 : W >= 12 || D >= 12 ? (rng() < 0.5 ? 3 : 4) : 3; // pilaster rhythm
+  const maxRun = perim * H > 1400 ? 4 : 2;
+  const podium = tall ? Math.max(3, Math.round(H * 0.3)) : H + 1;
+  const sb = 4 + Math.floor(rng() * 2);
+  const recess = D >= 7 && W >= 6 && H >= 4 ? 1 : 0; // upper floors step back behind the entrance canopy
+  const minW = Math.max(4, Math.ceil(W * 0.4)), minD = Math.max(4, Math.ceil((D - recess) * 0.4));
+  const insetAt = (L: number) => {
+    if (L < podium) return 0;
+    let i = 1 + Math.floor((L - podium) / sb);
+    while (i > 0 && (W - 2 * i < minW || D - recess - 2 * i < minD)) i--;
+    return i;
+  };
+  const rectAt = (L: number): [number, number, number, number] => {
+    const i = insetAt(L);
+    return [i, i + (L >= 2 ? recess : 0), W - i, D - i];
+  };
+  const doorX = Math.floor(W / 2) - 1;
+  const sillCol = s2 === PALETTE.white ? PALETTE.lightGray : PALETTE.white;
+  let prev = rectAt(0);
+  for (let L = 0; L < H; L++) {
+    const y = L * B;
+    const [x0, z0, x1, z1] = rectAt(L);
+    // terrace ledge where the footprint steps back
+    if (L > 0 && (x0 !== prev[0] || z0 !== prev[1])) {
+      const terr = new Set<string>();
+      for (const k of rect(prev[0], prev[1], prev[2] - prev[0], prev[3] - prev[1])) {
+        const [tx, tz] = k.split(',').map(Number);
+        if (tx < x0 || tx >= x1 || tz < z0 || tz >= z1) terr.add(k);
+      }
+      withArea(b, 4, () => b.fillCells(terr, y, 1, s2, 'plate', L));
+      // accent edge tiles + shrubs on the terrace
+      for (const k of terr) {
+        const [tx, tz] = k.split(',').map(Number);
+        if (rng() < 0.12 && L >= 2) b.place(tx, y + 1, tz, 1, 1, 2, PALETTE.green, 'round');
+      }
+    }
+    prev = [x0, z0, x1, z1];
+    const k = L < 2 ? -1 : (L - 2) % 3; // 0 = spandrel band w/ cornice, 1 = sill + glass, 2 = glass
+    const top = L === H - 1;
+    const fn: FacadeFn = (x, z, i, len) => {
+      const pil = i % P === 0 || i === len - 1;
+      const isFront = z === z0 && L < 2;
+      if (pil) return { col: s2, kind: 'brick' };
+      if (L < 2) {
+        if (isFront && x >= doorX && x <= doorX + 1 && W >= 4) return { col: acc, kind: 'brick' };
+        if (isFront) return { col: win, kind: 'glass' };
+        return L === 0 ? { col: p, kind: 'brick' } : { col: win, kind: 'glass', sill: sillCol };
+      }
+      if (top || k === 0) return { col: p, kind: 'brick', cap: top ? acc : s2 };
+      if (len < 3) return { col: p, kind: 'brick' };
+      return k === 1 ? { col: win, kind: 'glass', sill: sillCol } : { col: win, kind: 'glass' };
+    };
+    facade(b, x0, z0, x1, z1, y, fn, maxRun);
+    // intermediate floor slabs keep the interior from looking hollow through the glass
+    if (k === 0 && x1 - x0 >= 5 && z1 - z0 >= 5 && (x1 - x0) * (z1 - z0) <= 160) withArea(b, 8, () => b.fillCells(rect(x0 + 1, z0 + 1, x1 - x0 - 2, z1 - z0 - 2), y + 2, 1, PALETTE.darkGray, 'plate', L));
+  }
+  // entrance canopy over the recessed front row
+  if (recess) {
+    withArea(b, 4, () => b.fillCells(rect(0, 0, W, 1), 2 * B, 1, s2, 'plate', 0));
+    b.place(Math.max(0, doorX - 1), 2 * B + 1, 0, Math.min(4, W), 1, 1, acc, 'tile');
+    for (let x = 1; x < W - 1; x += 3) if (x < doorX - 1 || x > doorX + 2) b.place(x, 2 * B + 1, 0, 1, 1, 1, rng() < 0.5 ? PALETTE.green : PALETTE.lime, 'round');
+  }
+  // roof
+  const topY = H * B;
+  const [rx0, rz0, rx1, rz1] = rectAt(H - 1);
+  const rw = rx1 - rx0, rd = rz1 - rz0;
+  withArea(b, 8, () => b.fillCells(rect(rx0, rz0, rw, rd), topY, 1, s2, 'plate', 1));
+  b.ring(rx0, rz0, rx1, rz1, topY + 1, 1, acc, 'tile', 0);
+  const ry = topY + 1;
+  if (tall) {
+    crown(c, rx0, rz0, rw, rd, ry);
+    return;
+  }
+  if (rw < 5 || rd < 5) return;
+  // rooftop units in the corners (keep the middle clear so a dome can sit on top)
+  b.place(rx0 + 1, ry, rz0 + 1, 2, 2, B, PALETTE.darkGray, 'brick');
+  b.place(rx0 + 1, ry + B, rz0 + 1, 2, 2, 1, PALETTE.lightGray, 'tile');
+  b.place(rx1 - 2, ry, rz1 - 2, 1, 1, 2, PALETTE.lightGray, 'round');
+  b.place(rx1 - 3, ry, rz1 - 2, 1, 1, 2, PALETTE.lightGray, 'round');
+  if (rw >= 8 && rd >= 6) {
+    b.place(rx1 - 3, ry, rz0 + 1, 2, 2, B, PALETTE.reddishBrown, 'round');
+    b.place(rx1 - 3, ry + B, rz0 + 1, 2, 2, 1, PALETTE.darkGray, 'round');
+  }
+  if (rng() < 0.55 && rw >= 7 && rd >= 7) {
+    // roof garden: green plates with tree bits along its rim
+    const gx0 = rx0 + 2, gz0 = rz0 + 3, gw = rw - 4, gd = rd - 5;
+    if (gw >= 3 && gd >= 2) {
+      withArea(b, 8, () => b.fillCells(rect(gx0, gz0, gw, gd), ry, 1, PALETTE.green, 'plate', 0));
+      b.place(gx0, ry + 1, gz0, 1, 1, 1, PALETTE.red, 'round');
+      b.place(gx0 + gw - 1, ry + 1, gz0, 1, 1, 1, PALETTE.yellow, 'round');
+      bush(b, gx0, ry + 1, gz0 + gd - 1, rng);
+      bush(b, gx0 + gw - 1, ry + 1, gz0 + gd - 1, rng);
+    }
+  } else if (rw >= 8) {
     // solar panels
-    if (W >= 10) b.fillCells(rect(Math.floor(W / 2) - 1, 2, 3, D - 6), top + 1, 1, PALETTE.darkBlue, 'tile', 0);
-    // antenna mast
-    const ax = W - 3, az = 2;
-    for (let k = 0; k < 4; k++) b.place(ax, top + 1 + k * B, az, 1, 1, B, k % 2 ? PALETTE.white : PALETTE.lightGray, 'round');
-    b.place(ax, top + 13, az, 1, 1, B, PALETTE.red, 'cone');
-    // railing posts
-    for (let x = 0; x < W; x += 2) { b.place(x, top + 2, 0, 1, 1, B, PALETTE.lightGray, 'round'); b.place(x, top + 2, D - 1, 1, 1, B, PALETTE.lightGray, 'round'); }
-    for (let z = 2; z < D - 1; z += 2) { b.place(0, top + 2, z, 1, 1, B, PALETTE.lightGray, 'round'); b.place(W - 1, top + 2, z, 1, 1, B, PALETTE.lightGray, 'round'); }
-    // dish
-    if (D >= 8) { b.place(2, top + 1, D - 4, 1, 1, B, PALETTE.lightGray, 'round'); b.fillCells(disc(2.5, D - 3.5, 1.6), top + 4, 1, PALETTE.white, 'plate', 0); }
-    greeble(c, rect(1, 1, W - 2, D - 2), top + 1, 0.3);
+    withArea(b, 4, () => b.fillCells(rect(rx0 + 3, rz0 + 3, rw - 6, Math.max(1, rd - 6)), ry, 1, PALETTE.darkBlue, 'tile', 0));
   }
 }
 
 function dome(c: Ctx) {
-  const { b, W, D, p, s2, acc, win } = c;
+  const { b, W, D, H, p, s2, acc, win } = c;
   const R = Math.max(2, Math.min(W, D) / 2);
   const cx = W / 2, cz = D / 2;
-  const N = Math.max(2, Math.min(c.H, Math.round(R * 0.9)));
-  const rAt = (L: number) => R * Math.sqrt(Math.max(0, 1 - (L / N) ** 2));
+  const grand = Math.min(W, D) >= 10 && H >= 6;
+  let y = 0;
+  let Rd = R;
+  if (grand) {
+    withArea(b, 4, () => b.fillCells(disc(cx, cz, R), 0, 1, s2, 'plate', 0));
+    y = 1;
+    const drum = H >= 8 ? 3 : 2;
+    const colR = R - 0.3;
+    for (let k = 0; k < drum; k++) {
+      // colonnade on the rim
+      for (const key of annulus(cx, cz, colR, colR - 1)) {
+        const [x, z] = key.split(',').map(Number);
+        if ((x + z) % 2 === 0) b.place(x, y, z, 1, 1, B, PALETTE.white === p ? s2 : PALETTE.white, 'round');
+      }
+      // inner wall with tall windows
+      const wall = annulus(cx, cz, colR - 1.1, colR - 2.3);
+      if (k < drum - 1) for (const key of wall) {
+        const [x, z] = key.split(',').map(Number);
+        const a = Math.atan2(z + 0.5 - cz, x + 0.5 - cx);
+        if (Math.floor(((a + Math.PI) / (2 * Math.PI)) * 16) % 2 === 0) b.place(x, y, z, 1, 1, B, win, 'glass');
+      }
+      b.fillCells(wall, y, B, p, 'brick', k);
+      y += B;
+    }
+    // entablature
+    withArea(b, 2, () => b.fillCells(annulus(cx, cz, R, R - 3.2), y, 1, s2, 'plate', 1));
+    y += 1;
+    withArea(b, 2, () => b.fillCells(annulus(cx, cz, R - 0.4, R - 3.2), y, 1, acc, 'tile', 0));
+    Rd = R - 1.2;
+  }
+  const N = Math.max(3, grand ? Math.round(Rd * 0.85) : Math.min(H, Math.round(Rd * 0.9)));
+  const rAt = (L: number) => Rd * Math.sqrt(Math.max(0, 1 - (L / N) ** 2));
+  const ribs = Rd >= 5 ? 12 : 8;
+  const ribCol = (x: number, z: number) => {
+    const dx = x + 0.5 - cx, dz = z + 0.5 - cz;
+    const a = Math.atan2(dz, dx);
+    const seg = (2 * Math.PI) / ribs;
+    const off = Math.abs(((a % seg) + seg) % seg - seg / 2);
+    return (seg / 2 - off) * Math.hypot(dx, dz) < 0.55 ? s2 : p;
+  };
   for (let L = 0; L < N; L++) {
-    const y = L * B;
+    const yy = y + L * B;
     const r = rAt(L), rn = rAt(L + 1);
     const inner = Math.min(r - 2.2, rn - 1.2);
     const cells = L === N - 1 || inner <= 0.5 ? disc(cx, cz, Math.max(r, 1)) : annulus(cx, cz, r, inner);
-    const isGlass = L === 1 || (L === 2 && N >= 5);
-    // leave door gap at front for airlock on bottom two layers
-    if (L < 2) for (let x = Math.floor(cx) - 1; x <= Math.floor(cx); x++) for (let z = 0; z < 3; z++) cells.delete(`${x},${z}`);
-    const color = isGlass ? win : L === 0 ? s2 : L === N - 1 ? acc : p;
-    b.fillCells(cells, y, B, color, isGlass ? 'glass' : 'brick', L);
+    const isGlass = !grand && (L === 1 || (L === 2 && N >= 5));
+    if (!grand && L < 2) for (let x = Math.floor(cx) - 1; x <= Math.floor(cx); x++) for (let z = 0; z < 3; z++) cells.delete(`${x},${z}`);
+    if (isGlass) {
+      b.fillCells(cells, yy, B, (x, z) => (ribCol(x, z) === s2 ? s2 : win), 'glass', L);
+    } else {
+      b.fillCells(cells, yy, B, (x, z) => (L === 0 && !grand ? s2 : L === N - 1 ? acc : ribCol(x, z)), 'brick', L);
+    }
   }
-  // top hatch
-  const ty = N * B;
-  b.place(Math.floor(cx) - 1, ty, Math.floor(cz) - 1, 2, 2, 1, PALETTE.lightGray, 'round');
-  b.place(Math.floor(cx), ty + 1, Math.floor(cz), 1, 1, B, acc, 'cone');
-  // airlock tunnel in front (outside footprint, negative z)
+  // lantern / cupola
+  const ty = y + N * B;
+  const fx = Math.floor(cx), fz = Math.floor(cz);
+  if (grand || R >= 4) {
+    withArea(b, 9, () => b.fillCells(rect(fx - 1, fz - 1, 3, 3), ty, 1, s2, 'plate', 0));
+    const levels = grand ? 2 : 1;
+    for (let k = 0; k < levels; k++) {
+      const ly = ty + 1 + k * B;
+      for (const [ox, oz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) b.place(fx + ox, ly, fz + oz, 1, 1, B, PALETTE.white === p ? s2 : PALETTE.white, 'round');
+      b.place(fx, ly, fz, 1, 1, B, PALETTE.transOrange, 'glass');
+    }
+    const cy = ty + 1 + levels * B;
+    withArea(b, 9, () => b.fillCells(rect(fx - 1, fz - 1, 3, 3), cy, 1, acc, 'plate', 0));
+    b.place(fx, cy + 1, fz, 1, 1, 2, p, 'round');
+    b.place(fx, cy + 3, fz, 1, 1, B, acc, 'cone');
+    b.place(fx, cy + 3 + B, fz, 1, 1, 1, PALETTE.yellow, 'round');
+  } else {
+    b.place(fx - 1, ty, fz - 1, 2, 2, 1, PALETTE.lightGray, 'round');
+    b.place(fx, ty + 1, fz, 1, 1, B, acc, 'cone');
+  }
+  if (grand) return;
+  // airlock tunnel in front (habitat domes only)
   const ax = Math.floor(cx) - 2;
   for (let L = 0; L < 2; L++) {
-    const y = L * B;
-    b.place(ax, y, -3, 1, 4, B, L ? p : s2, 'brick');
-    b.place(ax + 3, y, -3, 1, 4, B, L ? p : s2, 'brick');
+    const yy = L * B;
+    b.place(ax, yy, -3, 1, 4, B, L ? p : s2, 'brick');
+    b.place(ax + 3, yy, -3, 1, 4, B, L ? p : s2, 'brick');
   }
-  b.place(ax + 1, 0, -3, 2, 1, 6, acc, 'brick'); // door
+  b.place(ax + 1, 0, -3, 2, 1, 6, acc, 'brick');
   b.fillCells(rect(ax, -3, 4, 4), 6, 1, s2, 'plate', 0);
   b.fillCells(rect(ax, -3, 4, 1), 7, 1, PALETTE.yellow, 'tile', 0);
   b.place(ax + 1, 7, -1, 2, 2, B, p, 'slope', 180);
 }
 
 function tower(c: Ctx) {
-  const { b, W, D, H, p, s2, acc, win } = c;
+  const { b, W, D, H, p, s2, acc, win, rng } = c;
   const cx = W / 2, cz = D / 2;
-  const R = Math.max(1, Math.min(W, D) / 2 - 1);
-  const body = Math.max(2, H - 1);
-  for (let L = 0; L < body; L++) {
+  const R0 = Math.max(1.5, Math.min(W, D) / 2 - 0.3);
+  const tall = H >= 10;
+  const body = Math.max(3, H - 1);
+  const sb = 4 + Math.floor(rng() * 2);
+  const rAt = (L: number) => {
+    const base = R0 - 0.9;
+    if (!tall || L < 3) return Math.max(1.2, base);
+    return Math.max(Math.min(2.1, base), base - 0.65 * Math.floor((L - 3) / sb + 1) + 0.65);
+  };
+  // plinth
+  const plinth = R0 >= 2.5 ? annulus(cx, cz, R0, R0 - 1.6) : disc(cx, cz, R0);
+  b.fillCells(plinth, 0, B, s2, 'brick', 0);
+  const ribs = R0 >= 3.5 ? 8 : 4;
+  let prevR = R0;
+  for (let L = 1; L < body; L++) {
     const y = L * B;
-    const cells = R >= 2 ? annulus(cx, cz, R, R - 1.3) : disc(cx, cz, R);
-    if (L % 3 === 1 && R >= 2) {
-      // window slits on 4 sides
-      for (const [x, z] of [[Math.floor(cx), Math.floor(cz - R)], [Math.floor(cx), Math.floor(cz + R - 0.01)], [Math.floor(cx - R), Math.floor(cz)], [Math.floor(cx + R - 0.01), Math.floor(cz)]] as Array<[number, number]>) {
-        if (cells.has(`${x},${z}`)) b.place(x, y, z, 1, 1, B, win, 'glass');
+    const r = rAt(L);
+    const hollow = r >= 2;
+    const cells = hollow ? annulus(cx, cz, r, r - 1.3) : disc(cx, cz, r);
+    // ledge ring at each setback / every 4 layers
+    if (L === 1 || r < prevR - 0.01 || L % 4 === 0) {
+      const ledge = annulus(cx, cz, Math.max(r + 0.9, prevR), r);
+      withArea(b, 2, () => b.fillCells(ledge, y, 1, L % 8 === 0 ? acc : s2, 'plate', L));
+    }
+    prevR = r;
+    const winRow = L % 3 !== 0;
+    const col = (x: number, z: number) => {
+      const a = Math.atan2(z + 0.5 - cz, x + 0.5 - cx);
+      const seg = (2 * Math.PI) / ribs;
+      const off = Math.abs(((a % seg) + seg) % seg - seg / 2);
+      return (seg / 2 - off) * r < 0.6 ? 'rib' : 'face';
+    };
+    if (winRow) {
+      for (const k of cells) {
+        const [x, z] = k.split(',').map(Number);
+        if (col(x, z) === 'face' && hollow) b.place(x, y, z, 1, 1, B, win, 'glass');
       }
     }
-    b.fillCells(cells, y, B, L % 4 === 3 ? s2 : p, R >= 2 ? 'brick' : 'round', L);
+    b.fillCells(cells, y, B, (x, z) => (col(x, z) === 'rib' ? s2 : p), hollow ? 'brick' : 'round', L);
   }
   const ty = body * B;
-  // platform
-  b.fillCells(rect(0, 0, W, D), ty, 1, s2, 'plate', 0);
-  b.ring(0, 0, W, D, ty + 1, 1, acc, 'tile', 0);
-  // railing posts at corners + mid
-  for (const [x, z] of [[0, 0], [W - 1, 0], [0, D - 1], [W - 1, D - 1]] as Array<[number, number]>) b.place(x, ty + 2, z, 1, 1, B, PALETTE.lightGray, 'round');
-  // lantern
+  const rTop = rAt(body - 1);
+  // gallery with railing
+  withArea(b, 2, () => b.fillCells(disc(cx, cz, rTop + 0.9), ty, 1, s2, 'plate', 0));
+  for (const k of annulus(cx, cz, rTop + 0.9, rTop - 0.1)) {
+    const [x, z] = k.split(',').map(Number);
+    if ((x + z) % 2 === 0) b.place(x, ty + 1, z, 1, 1, 2, PALETTE.lightGray, 'round');
+  }
   const lx = Math.floor(cx) - 1, lz = Math.floor(cz) - 1;
-  b.place(lx, ty + 1, lz, 2, 2, B, PALETTE.lightGray, 'round');
-  b.place(lx, ty + 4, lz, 2, 2, B, PALETTE.transOrange, 'glass');
-  b.place(lx, ty + 7, lz, 2, 2, 1, p, 'plate');
-  b.place(lx, ty + 8, lz, 2, 2, B, acc, 'cone');
+  if (tall) {
+    b.place(lx, ty + 1, lz, 2, 2, B, PALETTE.transOrange, 'glass');
+    b.place(lx, ty + 1 + B, lz, 2, 2, 1, acc, 'plate');
+    b.place(lx, ty + 2 + B, lz, 2, 2, B * 2, acc, 'cone');
+    const ay = ty + 2 + 3 * B;
+    b.place(lx, ay, lz, 1, 1, B, PALETTE.lightGray, 'round');
+    b.place(lx, ay + B, lz, 1, 1, B, PALETTE.lightGray, 'round');
+    b.place(lx, ay + 2 * B, lz, 1, 1, 1, PALETTE.transOrange, 'round');
+  } else {
+    b.place(lx, ty + 1, lz, 2, 2, B, PALETTE.lightGray, 'round');
+    b.place(lx, ty + 4, lz, 2, 2, B, PALETTE.transOrange, 'glass');
+    b.place(lx, ty + 7, lz, 2, 2, 1, p, 'plate');
+    b.place(lx, ty + 8, lz, 2, 2, B, acc, 'cone');
+  }
 }
 
 function rocket(c: Ctx) {
@@ -340,72 +568,105 @@ function spaceship(c: Ctx) {
   const { b, W, D, H, p, s2, acc, win } = c;
   // length along z (nose at +z), width along x
   const cx = W / 2;
-  const hullW = Math.max(4, Math.min(W - 2, Math.round(W * 0.4)));
-  const legY = 2; // two layers of landing legs (6 plates)
-  const hy = legY * B;
-  // landing legs
-  const legs: Array<[number, number]> = [[Math.floor(cx - hullW / 2), 4], [Math.ceil(cx + hullW / 2) - 1, 4], [Math.floor(cx - hullW / 2), D - 6], [Math.ceil(cx + hullW / 2) - 1, D - 6]];
-  for (const [x, z] of legs) b.place(x - 0, 0, z, 1, 1, 1, PALETTE.darkGray, 'plate');
+  const hullW = Math.max(4, Math.min(W - 4, Math.round(W * 0.36)));
+  const hy = 2 * B;
+  const hl = Math.floor(cx - hullW / 2), hr = Math.ceil(cx + hullW / 2) - 1;
+  const legs: Array<[number, number]> = [[hl, 4], [hr, 4], [hl, D - 7], [hr, D - 7]];
+  for (const [x, z] of legs) b.place(x, 0, z, 1, 1, 1, PALETTE.darkGray, 'plate');
   for (const [x, z] of legs) b.place(x, 1, z, 1, 1, B, PALETTE.lightGray, 'round');
   for (const [x, z] of legs) b.place(x, 4, z, 1, 1, 2, PALETTE.darkGray, 'round');
   const hullLayers = Math.max(3, Math.min(4, H));
+  // long, needle-like nose
   const halfAt = (z: number, inset: number) => {
     const t = z / D;
     const base = hullW / 2 - inset;
-    return t < 0.65 ? base : Math.max(0.6, base * (1 - (t - 0.65) / 0.38));
+    return t < 0.45 ? base : Math.max(0.5, base * (1 - (t - 0.45) / 0.56));
   };
-  // engines at rear
+  // engine cluster: glowing nozzles in a dark housing
   const engines = hullW >= 6 ? [Math.floor(cx) - 3, Math.floor(cx) + 1] : [Math.floor(cx) - 1];
-  for (const ex of engines) {
-    b.place(ex, hy, 0, 2, 1, B, PALETTE.transOrange, 'glass');
-    b.place(ex, hy, 1, 2, 2, B, PALETTE.darkGray, 'round');
+  for (let L = 0; L < Math.min(2, hullLayers - 1); L++) {
+    for (const ex of engines) {
+      b.place(ex, hy + L * B, 0, 2, 1, B, PALETTE.transOrange, 'glass');
+      b.place(ex, hy + L * B, 1, 2, 1, B, PALETTE.darkGray, 'brick');
+    }
   }
   for (let L = 0; L < hullLayers; L++) {
     const y = hy + L * B;
-    const inset = L === hullLayers - 1 ? 1 : 0;
+    const last = L === hullLayers - 1;
+    const inset = last ? 1 : 0;
     const cells = new Set<string>();
-    for (let z = 1; z < D; z++) {
+    for (let z = 0; z < D; z++) {
       const hw = halfAt(z, inset);
       for (let x = Math.floor(cx - hw); x < Math.ceil(cx + hw); x++) cells.add(`${x},${z}`);
     }
-    if (L === hullLayers - 1) {
-      // cockpit glass near the nose
-      for (let z = Math.floor(D * 0.62); z < Math.floor(D * 0.8); z++)
+    if (last) {
+      // bubble cockpit near the nose
+      for (let z = Math.floor(D * 0.55); z < Math.floor(D * 0.75); z++)
         for (let x = Math.floor(cx) - 1; x <= Math.floor(cx); x++) if (cells.has(`${x},${z}`)) b.place(x, y, z, 1, 1, B, win, 'glass');
-      // side slopes along the top edges
-      for (let z = 3; z < Math.floor(D * 0.6); z += 2) {
+      // sloped shoulders along the top edges
+      for (let z = 2; z < Math.floor(D * 0.45); z += 2) {
         const hw = halfAt(z, 0);
-        b.place(Math.floor(cx - hw), y, z, 1, 2, B, p, 'slope', 270);
-        b.place(Math.ceil(cx + hw) - 1, y, z, 1, 2, B, p, 'slope', 90);
+        b.place(Math.floor(cx - hw), y, z, 1, 2, B, s2, 'slope', 270);
+        b.place(Math.ceil(cx + hw) - 1, y, z, 1, 2, B, s2, 'slope', 90);
       }
+      // sloped nose tip
+      const nz = D - 1;
+      b.place(Math.floor(cx) - 1, y, nz - 1, 2, 2, B, acc, 'slope', 0);
     }
-    const color = (_x: number, z: number) => (L === 0 ? s2 : L === 1 && z % 6 < 2 ? acc : p);
+    const color = (x: number, z: number) => (L === 0 ? s2 : L === 1 && (z % 6 < 2 || x === Math.floor(cx) || x === Math.floor(cx) - 1) ? acc : p);
     b.fillCells(cells, y, B, color, 'brick', L);
-    // wings on first hull layer: plates
     if (L === 0) {
-      const z0 = Math.floor(D * 0.12), z1 = Math.floor(D * 0.6);
+      // aggressive swept delta wings, two plates thick with accent leading edge
+      const z0 = 1, z1 = Math.floor(D * 0.55);
       const wcells = new Set<string>();
       for (let z = z0; z < z1; z++) {
         const t = (z - z0) / Math.max(1, z1 - z0);
-        const span = hullW / 2 + (W / 2 - hullW / 2) * (1 - t);
-        for (let x = Math.floor(cx - span); x < Math.ceil(cx + span); x++) wcells.add(`${x},${z}`);
+        const span = hullW / 2 + (W / 2 - hullW / 2) * Math.pow(1 - t, 0.8);
+        for (let x = Math.floor(cx - span); x < Math.ceil(cx + span); x++) if (x >= 0 && x < W) wcells.add(`${x},${z}`);
       }
-      b.fillCells(wcells, y + B, 1, (x: number) => (x <= 1 || x >= W - 2 ? acc : s2), 'plate', 1);
-      // wing tip slopes / lights
-      b.place(0, y + B + 1, z0, 1, 2, 1, PALETTE.red, 'tile');
-      b.place(W - 1, y + B + 1, z0, 1, 2, 1, PALETTE.green, 'tile');
+      b.fillCells(wcells, y + B, 1, s2, 'plate', 1);
+      const edge = new Set<string>();
+      for (const k of wcells) {
+        const [x, z] = k.split(',').map(Number);
+        if (!wcells.has(`${x},${z + 1}`) || x === 0 || x === W - 1) edge.add(k);
+      }
+      b.fillCells(edge, y + B + 1, 1, acc, 'tile', 0);
+      // wingtip fins (vertical stabilisers) + nav lights
+      for (const x of [0, W - 1]) {
+        b.place(x, y + B + 1, z0 + 1, 1, 2, B, p, 'brick');
+        b.place(x, y + 2 * B + 1, z0 + 1, 1, 2, B, acc, 'slope', 0);
+      }
+      b.place(0, y + B + 1, z0, 1, 1, 1, PALETTE.red, 'round');
+      b.place(W - 1, y + B + 1, z0, 1, 1, 1, PALETTE.green, 'round');
+      // wing cannons
+      for (const x of [Math.max(1, Math.floor(cx - hullW / 2) - 2), Math.min(W - 2, Math.ceil(cx + hullW / 2) + 1)]) {
+        for (let z = z1 - 3; z < Math.min(D - 2, z1 + 2); z++) b.place(x, y + B, z, 1, 1, 2, PALETTE.darkGray, 'round');
+      }
+      // canards near the nose
+      const cz0 = Math.floor(D * 0.68);
+      for (let z = cz0; z < cz0 + 2 && z < D; z++) {
+        const hw = halfAt(z, 0);
+        b.place(Math.floor(cx - hw) - 2, y + B, z, 2, 1, 1, acc, 'plate');
+        b.place(Math.ceil(cx + hw), y + B, z, 2, 1, 1, acc, 'plate');
+      }
     }
   }
-  // top fin + nose cone
+  // twin tail fins + top greebles
   const ty = hy + hullLayers * B;
   {
     const topCells = new Set<string>();
-    for (let z = 3; z < Math.floor(D * 0.6); z++) { const hw = halfAt(z, 2); for (let x = Math.floor(cx - hw); x < Math.ceil(cx + hw); x++) topCells.add(`${x},${z}`); }
-    greeble(c, topCells, ty, 0.5);
+    for (let z = 5; z < Math.floor(D * 0.5); z++) { const hw = halfAt(z, 2); for (let x = Math.floor(cx - hw); x < Math.ceil(cx + hw); x++) topCells.add(`${x},${z}`); }
+    greeble(c, topCells, ty, 0.45);
   }
-  b.place(Math.floor(cx), ty, 2, 1, 3, B, acc, 'brick');
-  b.place(Math.floor(cx), ty + B, 2, 1, 2, B, acc, 'slope', 0);
-  b.place(Math.floor(cx) - 1, hy, D, 2, 1, B, acc, 'slope', 0);
+  const fins = hullW >= 6 ? [hl + 1, hr - 1] : [Math.floor(cx)];
+  for (const fx of fins) {
+    b.place(fx, ty, 1, 1, 3, B, acc, 'brick');
+    b.place(fx, ty + B, 1, 1, 2, B, acc, 'brick');
+    b.place(fx, ty + B, 3, 1, 1, B, acc, 'slope', 0);
+    b.place(fx, ty + 2 * B, 1, 1, 1, B, s2, 'brick');
+    b.place(fx, ty + 2 * B, 2, 1, 1, B, s2, 'slope', 0);
+    b.place(fx, ty + 3 * B, 1, 1, 1, 1, PALETTE.transOrange, 'round');
+  }
 }
 
 function tree(c: Ctx) {
@@ -554,6 +815,7 @@ function landingPad(c: Ctx) {
 function pyramid(c: Ctx) {
   const { b, W, D, H, p, s2, acc } = c;
   const layers = Math.max(1, Math.min(H, Math.floor(Math.min(W, D) / 2)));
+  const tx = Math.floor(W / 2), tz = Math.floor(D / 2);
   for (let L = 0; L < layers; L++) {
     const x0 = L, z0 = L, x1 = W - L, z1 = D - L;
     if (x1 - x0 < 1 || z1 - z0 < 1) break;
@@ -561,12 +823,17 @@ function pyramid(c: Ctx) {
     const inner = rect(x0 + 2, z0 + 2, x1 - x0 - 4, z1 - z0 - 4);
     const cells = new Set<string>();
     for (const k of all) if (!inner.has(k) || L === layers - 1) cells.add(k);
-    // step edges as slopes where next layer insets
     const y = L * B;
     if (L < layers - 1) {
+      // corner torches on each terrace
+      for (const [x, z] of [[x0, z0], [x1 - 1, z0], [x0, z1 - 1], [x1 - 1, z1 - 1]]) {
+        b.place(x, y, z, 1, 1, B, s2, 'brick');
+        b.place(x, y + B, z, 1, 1, 1, PALETTE.transOrange, 'round');
+      }
       for (let x = x0 + 1; x < x1 - 1; x += 2) {
         const w = Math.min(2, x1 - 1 - x);
-        b.place(x, y, z0, w, 1, B, s2, 'slope', 180);
+        const stair = x <= tx && x + w - 1 >= tx - 1;
+        b.place(x, y, z0, w, 1, B, stair ? acc : s2, 'slope', 180);
         b.place(x, y, z1 - 1, w, 1, B, s2, 'slope', 0);
       }
       for (let z = z0 + 1; z < z1 - 1; z += 2) {
@@ -575,11 +842,13 @@ function pyramid(c: Ctx) {
         b.place(x1 - 1, y, z, 1, d, B, s2, 'slope', 90);
       }
     }
-    b.fillCells(cells, y, B, L % 3 === 2 ? s2 : p, 'brick', L);
+    b.fillCells(cells, y, B, L % 3 === 2 ? s2 : L % 3 === 1 && L === layers - 1 ? acc : p, 'brick', L);
   }
   const ty = layers * B;
-  const tx = Math.floor(W / 2), tz = Math.floor(D / 2);
-  b.place(tx - 1, ty, tz - 1, 2, 2, B * 2, acc, 'cone');
+  // golden capstone
+  b.place(tx - 1, ty, tz - 1, 2, 2, B, PALETTE.transOrange, 'glass');
+  b.place(tx - 1, ty + B, tz - 1, 2, 2, B * 2, acc, 'cone');
+  b.place(tx - 1, ty + 3 * B, tz - 1, 1, 1, 1, PALETTE.yellow, 'round');
 }
 
 function bridge(c: Ctx) {
