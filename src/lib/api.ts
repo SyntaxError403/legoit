@@ -8,13 +8,13 @@ type Handlers = {
 };
 
 /** POST /api/generate and parse the SSE stream. */
-export async function generate(prompt: string, h: Handlers, signal?: AbortSignal, conceptImage?: string | null) {
+export async function generate(prompt: string, h: Handlers, signal?: AbortSignal, conceptImage?: string | null, previousSchema?: BuildSchema | null) {
   let res: Response;
   try {
     res = await fetch('/api/generate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt, conceptImage: conceptImage ?? undefined }),
+      body: JSON.stringify({ prompt, conceptImage: conceptImage ?? undefined, previousSchema: previousSchema ?? undefined }),
       signal,
     });
   } catch (e) {

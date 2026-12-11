@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import Viewer from './scene/Viewer';
 import { useStore } from './store';
 import { generate, genImage, getBuild, listBuilds } from './lib/api';
-import { DEMO_SCHEMA, DEMO_SCHEMAS } from './lib/demo';
+import { DEMO_SCHEMAS } from './lib/demo';
 import './App.css';
 
 const IDEAS = [
@@ -26,10 +26,7 @@ export default function App() {
 
   useEffect(() => {
     const st = useStore.getState();
-    if (!st.build) {
-      st.log_('info', 'BrickForge ready. Loading demo build…');
-      st.loadSchema(DEMO_SCHEMA);
-    }
+    if (!st.log.length) st.log_('info', 'BrickForge ready. Describe a build to start — or pick a preset below.');
     refreshHistory();
   }, []);
 
@@ -44,8 +41,26 @@ export default function App() {
     const ac = new AbortController();
     abortRef.current = ac;
     const st = useStore.getState();
-    st.set({ status: 'generating', streamChars: 0, conceptImage: null });
-    st.log_('info', `› ${prompt}`);
+    const editing = st.editMode && !!st.build;
+    const prevSchema = editing ? st.build!.schema : null;
+    st.set({ status: 'generating', streamChars: 0, ...(editing ? {} : { conceptImage: null, backdropImage: null }) });
+    st.log_('info', `${editing ? '✎' : '›'} ${prompt}`);
+    if (editing) {
+      st.log_('claude', 'Claude is editing the current build…');
+      await generate(prompt, {
+        onStatus: (m) => useStore.getState().log_('claude', m),
+        onProgress: (c) => useStore.getState().set({ streamChars: c }),
+        onSchema: ({ schema }) => {
+          const g = useStore.getState();
+          g.log_('ok', `Updated: “${schema.title}” — ${schema.structures?.length ?? 0} structures, ${schema.minifigs?.length ?? 0} minifigs`);
+          g.loadSchema(schema, { preserve: true });
+          g.set({ prompt: '' });
+          refreshHistory();
+        },
+        onError: (m) => { const g = useStore.getState(); g.log_('error', m); g.set({ status: g.build ? 'done' : 'error' }); },
+      }, ac.signal, null, prevSchema);
+      return;
+    }
     // Nano Banana: backdrop panorama (fire & forget) + concept blueprint (awaited, fed to Claude)
     st.log_('info', '🍌 Nano Banana painting backdrop + concept blueprint…');
     genImage(prompt, 'backdrop').then((r) => {
@@ -69,6 +84,8 @@ export default function App() {
           g.log_('ok', `Schema received: “${schema.title}” — ${schema.structures?.length ?? 0} structures, ${schema.minifigs?.length ?? 0} minifigs`);
           for (const x of schema.structures ?? []) g.log_('info', `  • ${x.name} [${x.type}] ${x.w}×${x.d} @ (${x.x},${x.z})`);
           g.loadSchema(schema);
+          g.set({ editMode: true, prompt: '' });
+          g.log_('info', 'Tip: now in Edit mode — describe changes (e.g. "add a river with a bridge", "make it night") to modify this build.');
           refreshHistory();
         },
         onError: (m) => {
@@ -102,18 +119,21 @@ export default function App() {
 
       <aside className="panel">
         <section className="prompt-box">
-          <label>Describe a build</label>
+          <div className="mode-switch">
+            <button className={!s.editMode || !build ? 'on' : ''} onClick={() => s.set({ editMode: false })}>New scene</button>
+            <button className={s.editMode && build ? 'on' : ''} disabled={!build} onClick={() => s.set({ editMode: true })}>Edit current</button>
+          </div>
           <textarea
             value={s.prompt}
             onChange={(e) => s.setPrompt(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) run(); }}
             rows={3}
-            placeholder="e.g. Mars colonization with a spaceship"
+            placeholder={s.editMode && build ? 'e.g. add a river with a bridge, make it night, add 5 more astronauts, expand east with a market…' : 'e.g. Mars colonization with a spaceship'}
           />
           <button className="go" onClick={run} disabled={s.status === 'generating'}>
             {s.status === 'generating'
               ? <>Designing… <span className="mono">{s.streamChars.toLocaleString()} ch</span></>
-              : <>Generate build <kbd>⌘⏎</kbd></>}
+              : <>{s.editMode && build ? 'Apply edit' : 'Generate build'} <kbd>⌘⏎</kbd></>}
           </button>
           <div className="ideas">
             {IDEAS.map((i) => <button key={i} onClick={() => s.setPrompt(i)}>{i}</button>)}
@@ -175,6 +195,18 @@ export default function App() {
             <div className="crosshair" />
             <div className="walk-help">Click to look · WASD move · Shift sprint · Space jump · Esc release · P exit</div>
           </div>
+        )}
+        {!build && s.status !== 'generating' && (
+          <div className="empty">
+            <div className="empty-card">
+              <span className="logo big"><i /><i /><i /><i /></span>
+              <h2>What should we build?</h2>
+              <p>Describe a world. Claude designs it, Nano Banana paints the blueprint, and it builds itself brick by brick.</p>
+            </div>
+          </div>
+        )}
+        {!build && s.status === 'generating' && (
+          <div className="empty"><div className="empty-card"><h2 className="pulse">Designing your build…</h2><p className="mono">{s.streamChars.toLocaleString()} chars from Claude</p></div></div>
         )}
         {build && (
           <div className="hud">

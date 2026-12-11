@@ -29,6 +29,7 @@ function countBricks(s: BuildSchema): number {
 app.post('/api/generate', async (req, res) => {
   const prompt = String(req.body?.prompt || '').trim();
   const conceptImage = typeof req.body?.conceptImage === 'string' ? req.body.conceptImage as string : '';
+  const prev = req.body?.previousSchema && typeof req.body.previousSchema === 'object' ? req.body.previousSchema : null;
   const m = conceptImage.match(/^data:(image\/(?:png|jpeg|webp|gif));base64,(.+)$/);
 
   res.setHeader('Content-Type', 'text/event-stream');
@@ -55,7 +56,7 @@ app.post('/api/generate', async (req, res) => {
 
   try {
     const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-    send('status', { message: 'Designing scene…' });
+    send('status', { message: prev ? 'Applying your edit…' : 'Designing scene…' });
 
     // Note: Sonnet 5.5 / Opus 5.5 reject forced tool_choice, so use auto + prompt instruction.
     const stream = client.messages.stream({
@@ -67,7 +68,12 @@ app.post('/api/generate', async (req, res) => {
       output_config: { effort: (process.env.CLAUDE_EFFORT as 'low' | 'medium' | 'high') || 'low' },
       messages: [{
         role: 'user',
-        content: m
+        content: prev
+          ? `CURRENT DIORAMA SCHEMA (JSON):\n${JSON.stringify(prev)}\n\nEDIT REQUEST from the user: "${prompt}"\n\n` +
+            `Apply the edit and return the FULL updated diorama via emit_build. Rules: keep every structure, minifig and baseplate the user did not ask to change EXACTLY identical ` +
+            `(same names, types, coordinates, sizes, heights, colors, rotation). To expand the scene, add baseplates adjacent to the existing ones (extend the grid outward) and place new structures there. ` +
+            `New structures must not overlap existing footprints. Only change environment/sky if asked. Update title/description only if the theme changed.\n\nCall emit_build now.`
+          : m
           ? [
               { type: 'image', source: { type: 'base64', media_type: m[1], data: m[2] } },
               { type: 'text', text: `Design a brick diorama for: ${prompt}\n\nThe attached image is CONCEPT ART for this diorama. Use it as the blueprint: match its layout (what sits where), the key structures, their silhouettes, proportions and color palette (map colors to the closest PALETTE hex), and the characters shown. Translate it faithfully into the schema.\n\nCall emit_build now.` },
@@ -228,6 +234,10 @@ app.get('/api/builds/:id', async (req, res) => {
   res.json(data);
 });
 
-app.listen(PORT, () => {
-  console.log(`[api] listening on http://localhost:${PORT} (model ${MODEL})`);
-});
+if (!process.env.VERCEL) {
+  app.listen(PORT, () => {
+    console.log(`[api] listening on http://localhost:${PORT} (model ${MODEL})`);
+  });
+}
+
+export default app;

@@ -8,6 +8,7 @@ import { PLATE_H } from '../types';
 import Bricks from './Bricks';
 import MinifigView from './Minifig';
 import WalkMode from './WalkMode';
+import Effects from './Effects';
 import { SceneEnvironment, PostFX } from './Environment';
 import { surfaceHeight } from '../lib/assemble';
 
@@ -96,11 +97,11 @@ function Scene() {
 
   const total = build?.bricks.length ?? 0;
   const progress = total ? visibleCount / total : 0;
-  const sky = build?.schema.environment.sky ?? 'mars';
+  const sky = build?.schema.environment.sky ?? 'day';
 
   return (
     <>
-      <SceneEnvironment sky={sky} groundColor={build?.schema.environment.groundColor ?? '#a83d15'} />
+      <SceneEnvironment sky={sky} groundColor={build?.schema.environment.groundColor ?? '#6c6e68'} />
       {backdrop && (
         <Suspense fallback={null}>
           <Backdrop key={backdrop.slice(-40)} url={backdrop} />
@@ -133,6 +134,7 @@ function Scene() {
         </>
       )}
       <BuildDriver />
+      <Effects />
       <PostFX sky={sky} />
     </>
   );
