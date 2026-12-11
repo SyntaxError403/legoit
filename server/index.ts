@@ -164,7 +164,8 @@ const IMAGE_PROMPTS: Record<string, (p: string) => string> = {
     `Bright saturated classic brick colors, soft studio lighting, clean plain background, no text, no logos.`,
   backdrop: (p) =>
     `Ultra-wide panoramic landscape background scenery for a scene about "${p}". Distant horizon only: sky, far mountains/skyline/clouds/planets as appropriate, ` +
-    `NO foreground objects, NO people, NO buildings in the lower third, horizon line at about 40% from the bottom, cinematic painterly matte painting, ` +
+    `NO foreground objects, NO people, nothing in the lower third except distant ground, horizon line at about 40% from the bottom, ` +
+    `photorealistic, real-world location photography, shot on a full-frame camera, golden-hour natural light, high dynamic range, ` +
     `rich atmospheric color, seamless edges left and right. No text.`,
 };
 
