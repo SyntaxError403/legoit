@@ -6,7 +6,7 @@ import cors from 'cors';
 import Anthropic from '@anthropic-ai/sdk';
 import { createClient } from '@supabase/supabase-js';
 import { SYSTEM_PROMPT, EMIT_BUILD_TOOL } from './prompt.js';
-import type { BuildSchema } from '../src/types';
+import type { BuildSchema } from '../src/types.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, '../.env') });

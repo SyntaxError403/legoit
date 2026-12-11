@@ -1,4 +1,4 @@
-import { PALETTE } from '../src/types';
+import { PALETTE } from '../src/types.js';
 
 const paletteList = Object.entries(PALETTE)
   .map(([k, v]) => `  ${k}: ${v}`)
